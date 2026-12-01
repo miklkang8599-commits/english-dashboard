@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.50                                     ║
+# ║  dashboard.py  V2.51                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.50"
+DASHBOARD_VERSION = "2.51"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -1246,6 +1246,28 @@ def _load_dialog_titles() -> dict:
         return {}
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def _load_dialog_assign_active() -> list:
+    """V2.51：進行中的對話練習指派（給「任務列表」用）"""
+    try:
+        res = get_supabase().table("dialog_assignments").select("id,title,dialog_id,students,end_date,status").execute()
+    except Exception:
+        return []
+    out = []
+    for r in res.data or []:
+        if str(r.get("status") or "進行中").strip() != "進行中":
+            continue
+        ttl = re.sub(r"^🗣️\s*", "", str(r.get("title") or "")).strip() or str(r.get("dialog_id") or "")
+        out.append({"students": [x.strip() for x in str(r.get("students") or "").split(",") if x.strip()],
+                    "任務名稱": f"🗣️ 對話練習：{ttl}", "類型": "對話",
+                    "結束日期": str(r.get("end_date") or "")[:10]})
+    return out
+
+
+def _dialog_tasks_for(stu_name: str) -> list:
+    return [{k: a[k] for k in ("任務名稱", "類型", "結束日期")} for a in _load_dialog_assign_active() if stu_name in a["students"]]
+
+
 def _dialog_turns() -> dict:
     """試算表「對話範本」→ {(對話ID, 回合): (英文, 中文)}，另外 {對話ID: 標題}"""
     df = load_question_sheet("對話範本")
@@ -1777,6 +1799,7 @@ if _role == "student":
             load_assignments.clear()
             _load_logs_for_student_raw.clear()
             _load_dialog_logs.clear()  # V2.43
+            _load_dialog_assign_active.clear()  # V2.51
             st.rerun()
 
         @st.fragment(run_every=_auto_sec)  # V2.38：依上面的選擇
@@ -1845,10 +1868,11 @@ if _role == "student":
     with tab_stu_task:
         df_a_task = load_assignments()
         df_active_stu = df_a_task[df_a_task["狀態"] == "進行中"].copy() if not df_a_task.empty and "狀態" in df_a_task.columns else pd.DataFrame()
-        if df_active_stu.empty:
+        _dlg_mine = _dialog_tasks_for(_name)   # V2.51：對話練習任務排最前面
+        if df_active_stu.empty and not _dlg_mine:
             st.info("目前沒有進行中的任務")
         else:
-            tasks_mine = []
+            tasks_mine = list(_dlg_mine)
             for _, row in df_active_stu.iterrows():
                 assigned = [s.strip() for s in str(row.get("指派學生","")).split(",") if s.strip()]
                 if _name in assigned:
@@ -2305,21 +2329,23 @@ with tab_tasks:
     if t3c3.button("🔄 更新", key="t3_refresh", use_container_width=True):
         load_assignments.clear()
         load_supabase_students.clear()
+        _load_dialog_assign_active.clear()  # V2.51
         st.rerun()
 
     df_a_t3   = load_assignments()
     df_stu_t3 = load_supabase_students()
-    t3c2.caption(f"任務: {len(df_a_t3)} 個")
+    _dlg_all_t3 = _load_dialog_assign_active()   # V2.51：對話練習
+    t3c2.caption(f"任務: {len(df_a_t3)} 個" + (f"＋對話 {len(_dlg_all_t3)} 個" if _dlg_all_t3 else ""))
 
     df_active = df_a_t3[df_a_t3["狀態"] == "進行中"].copy() if not df_a_t3.empty and "狀態" in df_a_t3.columns else pd.DataFrame()
 
     if df_stu_t3.empty:
         st.info("無學生資料")
-    elif df_active.empty:
+    elif df_active.empty and not _dlg_all_t3:
         st.info("目前沒有進行中的任務")
     else:
         def _get_active_tasks_for_student(stu_name):
-            tasks = []
+            tasks = _dialog_tasks_for(stu_name)   # V2.51：對話練習排最前面
             for _, row in df_active.iterrows():
                 assigned = [s.strip() for s in str(row.get("指派學生","")).split(",") if s.strip()]
                 if stu_name in assigned:
