@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.57                                     ║
+# ║  dashboard.py  V2.58                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.57"
+DASHBOARD_VERSION = "2.58"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -512,7 +512,11 @@ def _qv_ans_map(tdf) -> dict:
         qs = tdf["題目ID"].astype(str).tolist()
         ans = tdf["學生答案"].fillna("").astype(str).tolist() if "學生答案" in tdf.columns else [""] * len(qs)
         res = tdf["結果"].fillna("").astype(str).tolist() if "結果" in tdf.columns else [""] * len(qs)
-        for q, a, r in zip(qs, ans, res):
+        sc = tdf["分數"].fillna("").astype(str).tolist() if "分數" in tdf.columns else [""] * len(qs)
+        for q, a, r, s in zip(qs, ans, res, sc):
+            if q.startswith("JP-"):  # V2.58：日文跟讀（聽到的句子、分數）
+                out["JP#" + q.strip()] = (a, r, s)
+                continue
             p, cfg = _qv_cfg(q)
             if p and cfg:
                 out[_qv_key(cfg["sheet"], [p.get(c, "") for c in cfg["key"]])] = (a, r)
@@ -520,7 +524,69 @@ def _qv_ans_map(tdf) -> dict:
         pass
     return out
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _jp_index() -> dict:
+    """V2.58：日文句子工作表（題目ID → 那一列）"""
+    df = load_question_sheet("日文句子")
+    if df is None or df.empty or "題目ID" not in df.columns:
+        return {}
+    df = df.replace(r"\.0$", "", regex=True)
+    return {str(r["題目ID"]).strip(): {k: str(v or "").strip() for k, v in r.items()} for _, r in df.iterrows()}
+
+_JP_RB = re.compile(r"\{([^{}|]+)\|([^{}]+)\}")
+
+def _jp_ruby(marked: str) -> str:
+    import html as _h
+    out, pos = [], 0
+    for m in _JP_RB.finditer(marked or ""):
+        out.append(_h.escape(marked[pos:m.start()]))
+        out.append(f"<ruby>{_h.escape(m.group(1))}<rt>{_h.escape(m.group(2))}</rt></ruby>")
+        pos = m.end()
+    out.append(_h.escape((marked or "")[pos:]))
+    return "".join(out)
+
+def _jp_mmss(sec):
+    try:
+        s = int(float(sec))
+    except Exception:
+        return ""
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+def _qv_show_jp(qid, ans_map: dict):
+    """V2.58：日文跟讀的一句（假名標註、中文、生字文法、學生唸的和分數）"""
+    q = str(qid).strip()
+    r = _jp_index().get(q)
+    if not r:
+        st.warning("日文句子工作表裡找不到這一句（可能句子已修改或刪除）")
+        st.caption(q)
+        return
+    head = "・".join(v for v in [r.get("劇名", ""), f"第{r.get('集', '')}集" if r.get("集") else "",
+                                 f"劇中 {_jp_mmss(r.get('開始秒'))}" if r.get("開始秒") else "", r.get("角色", "")] if v)
+    if head:
+        st.caption("🇯🇵 " + head)
+    st.markdown(f"<div style='font-size:1.6rem;line-height:2.4'>{_jp_ruby(r.get('假名標註') or r.get('日文', ''))}</div>",
+                unsafe_allow_html=True)
+    if r.get("中文"):
+        st.markdown(f"**中文：** {r['中文']}")
+    a = ans_map.get("JP#" + q)
+    if a:
+        heard, _res, sc = (list(a) + ["", "", ""])[:3]
+        try:
+            _s = float(sc)
+            _g = "✅ 優秀" if _s >= 90 else ("🟡 不錯" if _s >= 70 else ("🟠 需加強" if _s >= 50 else "❌ 再試試"))
+            sc_txt = f"{int(round(_s))} 分　{_g}"
+        except Exception:
+            sc_txt = "—"
+        st.markdown(f"**🎤 你唸的（AI 聽到）：** {heard or '（沒有聽到）'}")
+        st.markdown(f"**分數：** {sc_txt}")
+    for lab, k in (("📘 生字", "生字"), ("📐 文法", "文法"), ("💡 說明", "說明")):
+        if r.get(k):
+            st.markdown(f"**{lab}：** {r[k]}")
+
 def _qv_show(qid, ans_map: dict):
+    if str(qid).startswith("JP-"):  # V2.58
+        _qv_show_jp(qid, ans_map)
+        return
     st.markdown(_QV_CSS, unsafe_allow_html=True)
     p, cfg = _qv_cfg(qid)
     idx = _qv_index(cfg["sheet"], tuple(cfg["key"])) if cfg else None
@@ -894,15 +960,20 @@ def build_question_lookup(qids: tuple) -> dict:
     by_type = {}
     parsed  = {}
     unmatched = []
+    result = {}
+    _jpx = None
     for qid in qids:
+        if str(qid).startswith("JP-"):  # V2.58：日文跟讀 → 日文句子工作表
+            _jpx = _jp_index() if _jpx is None else _jpx
+            _jr = _jpx.get(str(qid).strip())
+            result[qid] = {"題目": _jr.get("日文", "") if _jr else str(qid), "答案": ""}
+            continue
         p = _parse_qid(qid)
         if p:
             parsed[qid] = p
             by_type.setdefault(p["題型"], []).append(qid)
         else:
             unmatched.append(qid)
-
-    result = {}
 
     # 已知題型處理
     for qtype, ids in by_type.items():
