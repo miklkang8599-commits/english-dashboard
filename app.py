@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.58                                     ║
+# ║  dashboard.py  V2.59                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.58"
+DASHBOARD_VERSION = "2.59"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -513,9 +513,10 @@ def _qv_ans_map(tdf) -> dict:
         ans = tdf["學生答案"].fillna("").astype(str).tolist() if "學生答案" in tdf.columns else [""] * len(qs)
         res = tdf["結果"].fillna("").astype(str).tolist() if "結果" in tdf.columns else [""] * len(qs)
         sc = tdf["分數"].fillna("").astype(str).tolist() if "分數" in tdf.columns else [""] * len(qs)
-        for q, a, r, s in zip(qs, ans, res, sc):
-            if q.startswith("JP-"):  # V2.58：日文跟讀（聽到的句子、分數）
-                out["JP#" + q.strip()] = (a, r, s)
+        nm = tdf["姓名"].fillna("").astype(str).tolist() if "姓名" in tdf.columns else [""] * len(qs)
+        for q, a, r, s, n in zip(qs, ans, res, sc, nm):
+            if q.startswith("JP-"):  # V2.58：日文跟讀（聽到的句子、分數）；V2.59：加姓名（找錄音）
+                out["JP#" + q.strip()] = (a, r, s, n)
                 continue
             p, cfg = _qv_cfg(q)
             if p and cfg:
@@ -552,6 +553,37 @@ def _jp_mmss(sec):
         return ""
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
+def _jp_play(name: str, qid: str):
+    """V2.59：播放這一句的錄音（練習系統 V2.9.604 起存在 dialog_audio/jp/<姓名雜湊>/<題目ID>/時間.wav，新到舊最多 5 段）"""
+    name = str(name or "").strip()
+    if not name:
+        return
+    d = f"jp/{_hashlib.sha1(name.encode('utf-8')).hexdigest()[:16]}/{qid}"
+    try:
+        store = get_supabase().storage.from_("dialog_audio")
+        files = [f.get("name", "") for f in (store.list(d) or []) if str(f.get("name", "")).endswith(".wav")]
+    except Exception:
+        files = []
+    if not files:
+        st.caption("🎧 沒有錄音檔（練習系統 2026-12-08 之後錄的才會保存）")
+        return
+    files = sorted(files, reverse=True)[:5]
+    st.markdown(f"**🎧 錄音（{len(files)} 段，新到舊）**")
+    for fn in files:
+        t = fn[:-4]
+        lab = f"{t[4:6]}-{t[6:8]} {t[8:10]}:{t[10:12]}:{t[12:14]}" if len(t) >= 14 and t[:14].isdigit() else fn
+        try:
+            u = store.create_signed_url(f"{d}/{fn}", 3600)
+            u = (u.get("signedURL") or u.get("signedUrl") or u.get("signed_url")) if isinstance(u, dict) \
+                else getattr(u, "signed_url", "")
+        except Exception:
+            u = ""
+        st.caption(lab)
+        if u:
+            st.audio(u)
+        else:
+            st.caption("（錄音讀取失敗）")
+
 def _qv_show_jp(qid, ans_map: dict):
     """V2.58：日文跟讀的一句（假名標註、中文、生字文法、學生唸的和分數）"""
     q = str(qid).strip()
@@ -579,6 +611,7 @@ def _qv_show_jp(qid, ans_map: dict):
             sc_txt = "—"
         st.markdown(f"**🎤 你唸的（AI 聽到）：** {heard or '（沒有聽到）'}")
         st.markdown(f"**分數：** {sc_txt}")
+        _jp_play(a[3] if len(a) > 3 else "", q)
     for lab, k in (("📘 生字", "生字"), ("📐 文法", "文法"), ("💡 說明", "說明")):
         if r.get(k):
             st.markdown(f"**{lab}：** {r[k]}")
