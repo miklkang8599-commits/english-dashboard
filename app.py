@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.52                                     ║
+# ║  dashboard.py  V2.53                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.52"
+DASHBOARD_VERSION = "2.53"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -1920,6 +1920,8 @@ def _load_logs_range(date_from: str) -> pd.DataFrame:
         rows = _fetch(_OV_FIELDS + "," + _LOG_EXTRA_FIELDS)
     except Exception:
         rows = _fetch(_OV_FIELDS)
+    # V2.53：日文跟讀（題目ID JP- 開頭）不列入老師的學習總覽，只在學生自己的學習報告看
+    rows = [r for r in rows if not str(r.get("question_id") or "").startswith("JP-")]
     return _to_cn(pd.DataFrame(rows), LOGS_COLS) if rows else pd.DataFrame()
 
 @st.cache_data(ttl=300, show_spinner=False)
