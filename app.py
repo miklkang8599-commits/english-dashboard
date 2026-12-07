@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.54                                     ║
+# ║  dashboard.py  V2.55                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.54"
+DASHBOARD_VERSION = "2.55"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2236,6 +2236,9 @@ with tab_report:
         if "分組" not in df_sl.columns:
             df_sl["分組"] = ""
         df_sl = df_sl[~df_sl["分組"].astype(str).str.strip().str.upper().isin(["ADMIN", "TEACHER"])]
+        # V2.55：日文跟讀專用帳號（0805）也不出現在學生學習報告名單
+        if "帳號" in df_sl.columns:
+            df_sl = df_sl[~df_sl["帳號"].astype(str).isin({"0805"})]
         # V2.13：可一次貼上一串學生名單（姓名或帳號，用空白、逗號、頓號或換行分隔）
         # V2.14：加「送出」「清除」按鈕
         def _stu_search_clear():
