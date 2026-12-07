@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.55                                     ║
+# ║  dashboard.py  V2.56                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.55"
+DASHBOARD_VERSION = "2.56"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -1683,7 +1683,9 @@ try:
                 if not _m.empty:
                     _grp_v = str(_m.iloc[0]["分組"])
             st.session_state.update({"dash_logged_in": True, "dash_role": "student", "dash_name": _vs,
-                                     "dash_group": _grp_v, "dash_view_stu": _vs})
+                                     "dash_group": _grp_v, "dash_view_stu": _vs,
+                                     # V2.56：只有老師名單開的連結才標「老師檢視」（家長／學生自己的連結不標）
+                                     "dash_view_teacher": _hmac.compare_digest(_view_sig(_vs, int(_ve)), str(_vg))})
         else:
             # V2.28：分開顯示原因，方便排查
             if int(_ve) < int(_time_mod.time()):
@@ -1744,10 +1746,10 @@ _group = st.session_state.get('dash_group', '')
 
 _hc1, _hc2 = st.columns([5, 1])
 _hc1.title("📚 英文全能練習系統")
-_hc1.caption(f"V{DASHBOARD_VERSION}　{'👤 ' + _name if _name else ''}" + ("　👩‍🏫 老師檢視" if st.session_state.get("dash_view_stu") else ""))
+_hc1.caption(f"V{DASHBOARD_VERSION}　{'👤 ' + _name if _name else ''}" + ("　👩‍🏫 老師檢視" if st.session_state.get("dash_view_stu") and st.session_state.get("dash_view_teacher") else ""))
 if _hc2.button("登出", key="logout_btn"):
     st.query_params.clear()
-    for k in ['dash_logged_in','dash_role','dash_name','dash_group','dash_view_stu',
+    for k in ['dash_logged_in','dash_role','dash_name','dash_group','dash_view_stu','dash_view_teacher',
               'rpt_stu_data','rpt_assign_json','rpt_all_range','rpt_collapse_ver']:
         st.session_state.pop(k, None)
     st.rerun()
@@ -1779,7 +1781,7 @@ if _role == "student":
                                    use_container_width=True):
                 st.session_state["stu_period"] = _p
                 st.rerun()
-        _today = date.today()
+        _today = get_now().date()  # V2.56：用台灣日期（伺服器是 UTC，早上 8 點前會少掉今天）
         _stu_d_map = {
             "今日": (_today, _today),
             "昨天": (_today-timedelta(days=1), _today-timedelta(days=1)),
