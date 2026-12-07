@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.56                                     ║
+# ║  dashboard.py  V2.57                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.56"
+DASHBOARD_VERSION = "2.57"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -879,6 +879,14 @@ def _qlk_info(sheet: str, row, df, content: str, answer: str) -> dict:
         out.update({"題目": content or "", "答案": cor, "題組": grp, "文章": psg})
     return out
 
+
+def _try_int(p) -> bool:
+    """V2.57：補上原本沒定義的小工具（題目ID 某段能不能當數字）"""
+    try:
+        int(str(p).strip())
+        return True
+    except Exception:
+        return False
 
 @st.cache_data(ttl=600)
 def build_question_lookup(qids: tuple) -> dict:
