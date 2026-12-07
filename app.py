@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.51                                     ║
+# ║  dashboard.py  V2.52                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.51"
+DASHBOARD_VERSION = "2.52"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -1112,6 +1112,8 @@ _OV_CAT_ICON = {"單字": "🔤", "文法": "📝", "閱讀": "📖", "朗讀": 
 
 def _qcat(qid) -> str:
     s = str(qid).strip()
+    if s.startswith("JP-"):      # V2.52：日文跟讀（練習系統 V2.9.601 起）算朗讀
+        return "朗讀"
     pre = s.split("_")[0] if s else ""
     if pre == "V":
         return "單字"
