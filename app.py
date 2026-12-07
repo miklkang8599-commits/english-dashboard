@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.59                                     ║
+# ║  dashboard.py  V2.60                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.59"
+DASHBOARD_VERSION = "2.60"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -553,6 +553,24 @@ def _jp_mmss(sec):
         return ""
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
+def _jp_no(qid):
+    """V2.60：日文題目ID 最後的數字＝這一集第幾句（和練習系統「第 N 句」一樣）"""
+    m = re.search(r"-(\d+)$", str(qid or "").strip())
+    return int(m.group(1)) if m else None
+
+def _jp_range(g) -> str:
+    try:
+        ns = sorted({n for n in (_jp_no(q) for q in g["題目ID"].astype(str) if q.startswith("JP-")) if n})
+    except Exception:
+        return ""
+    if not ns:
+        return ""
+    if len(ns) == 1:
+        return f"第{ns[0]}句"
+    if ns[-1] - ns[0] + 1 == len(ns):
+        return f"第{ns[0]}–{ns[-1]}句"
+    return "第" + "、".join(str(n) for n in ns[:8]) + ("…" if len(ns) > 8 else "") + "句"
+
 def _jp_play(name: str, qid: str):
     """V2.59：播放這一句的錄音（練習系統 V2.9.604 起存在 dialog_audio/jp/<姓名雜湊>/<題目ID>/時間.wav，新到舊最多 5 段）"""
     name = str(name or "").strip()
@@ -592,7 +610,9 @@ def _qv_show_jp(qid, ans_map: dict):
         st.warning("日文句子工作表裡找不到這一句（可能句子已修改或刪除）")
         st.caption(q)
         return
+    _jn = _jp_no(q)
     head = "・".join(v for v in [r.get("劇名", ""), f"第{r.get('集', '')}集" if r.get("集") else "",
+                                 f"第{_jn}句" if _jn else "",
                                  f"劇中 {_jp_mmss(r.get('開始秒'))}" if r.get("開始秒") else "", r.get("角色", "")] if v)
     if head:
         st.caption("🇯🇵 " + head)
@@ -955,6 +975,8 @@ def _session_articles(g) -> int:
 def _session_summary(s: dict) -> str:
     stt = _session_stats(s["df"])
     txt = f"🕒 {_fmt_ts(s['start'], with_date=False)}　{s['mode']}｜{s['task']}"
+    _jr = _jp_range(s["df"])  # V2.60：日文跟讀加句子編號
+    if _jr: txt += f"（{_jr}）"
     _na = _session_articles(s["df"])
     if _na: txt += f"　{_na}篇"
     if stt["test"]: txt += f"　測驗{stt['test']}題 ✅{stt['ok']} ❌{stt['err']}（{stt['rate']}）"
@@ -999,7 +1021,8 @@ def build_question_lookup(qids: tuple) -> dict:
         if str(qid).startswith("JP-"):  # V2.58：日文跟讀 → 日文句子工作表
             _jpx = _jp_index() if _jpx is None else _jpx
             _jr = _jpx.get(str(qid).strip())
-            result[qid] = {"題目": _jr.get("日文", "") if _jr else str(qid), "答案": ""}
+            _jn = _jp_no(qid)
+            result[qid] = {"題目": (f"第{_jn}句　" if _jn else "") + (_jr.get("日文", "") if _jr else str(qid)), "答案": ""}
             continue
         p = _parse_qid(qid)
         if p:
