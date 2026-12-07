@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.53                                     ║
+# ║  dashboard.py  V2.54                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.53"
+DASHBOARD_VERSION = "2.54"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2007,6 +2007,12 @@ def _render_overview_tab():
     if "學年" not in df_s.columns:
         df_s["學年"] = ""
     df_s = df_s[~df_s["分組"].astype(str).str.strip().str.upper().isin(["ADMIN", "TEACHER"])]
+    # V2.54：日文跟讀專用帳號（0805）完全不出現在學習總覽
+    _OV_HIDE_ACCOUNTS = {"0805"}
+    if "帳號" in df_s.columns:
+        _acc_ov = df_s["帳號"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+        _acc_ov = _acc_ov.apply(lambda v: v.zfill(4) if v.isdigit() else v)
+        df_s = df_s[~_acc_ov.isin(_OV_HIDE_ACCOUNTS)]
     df_s["_sy"] = pd.to_numeric(df_s["學年"].astype(str).str.strip(), errors="coerce").round().astype("Int64")
     df_s["_gp"] = df_s["分組"].astype(str).str.strip()
     df_s["_nm"] = df_s["姓名"].astype(str).str.strip()
