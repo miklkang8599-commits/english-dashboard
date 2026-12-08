@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.60                                     ║
+# ║  dashboard.py  V2.61                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.60"
+DASHBOARD_VERSION = "2.61"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -571,6 +571,29 @@ def _jp_range(g) -> str:
         return f"第{ns[0]}–{ns[-1]}句"
     return "第" + "、".join(str(n) for n in ns[:8]) + ("…" if len(ns) > 8 else "") + "句"
 
+def _rm_range(g) -> str:
+    """V2.61：閱讀題加題號（題目ID 最後一段＝考卷上的題號），看得出練了哪幾題、是不是一直練同一篇"""
+    try:
+        ns = []
+        for q in g["題目ID"].astype(str):
+            if not q.startswith("RM_"):
+                continue
+            n = str((_parse_qid(q) or {}).get("句編號", "") or "").strip()
+            if n and n not in ns:
+                ns.append(n)
+    except Exception:
+        return ""
+    if not ns:
+        return ""
+    if all(x.isdigit() for x in ns):
+        v = sorted(int(x) for x in ns)
+        if len(v) == 1:
+            return f"題號{v[0]}"
+        if v[-1] - v[0] + 1 == len(v):
+            return f"題號{v[0]}–{v[-1]}"
+        return "題號" + "、".join(str(x) for x in v[:12]) + ("…" if len(v) > 12 else "")
+    return "題號" + "、".join(ns[:12]) + ("…" if len(ns) > 12 else "")
+
 def _jp_play(name: str, qid: str):
     """V2.59：播放這一句的錄音（練習系統 V2.9.604 起存在 dialog_audio/jp/<姓名雜湊>/<題目ID>/時間.wav，新到舊最多 5 段）"""
     name = str(name or "").strip()
@@ -979,6 +1002,8 @@ def _session_summary(s: dict) -> str:
     if _jr: txt += f"（{_jr}）"
     _na = _session_articles(s["df"])
     if _na: txt += f"　{_na}篇"
+    _rr = _rm_range(s["df"])  # V2.61：閱讀題加題號
+    if _rr: txt += f"（{_rr}）"
     if stt["test"]: txt += f"　測驗{stt['test']}題 ✅{stt['ok']} ❌{stt['err']}（{stt['rate']}）"
     if stt["rd"]: txt += f"　🎤朗讀{stt['rd']}句 平均{stt['rd_avg']:.0f}分"
     if stt["prac"]: txt += f"　練習{stt['prac']}題"
