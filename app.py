@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.61                                     ║
+# ║  dashboard.py  V2.62                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.61"
+DASHBOARD_VERSION = "2.62"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -995,6 +995,21 @@ def _session_articles(g) -> int:
     except Exception:
         return 0
 
+# V2.62：總覽表同一個任務編號用同一個顏色（左邊色條＋淡底色＋編號上色），依出現順序配色
+_OV_TASK_COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#0fa3b1",
+                   "#f032e6", "#9a6324", "#469990", "#808000", "#1f3a93", "#c0392b"]
+_OV_CMAP = {}
+
+def _ov_line(x: str) -> str:
+    esc = _html.escape(str(x))
+    m = re.search(r"\[(T\d+)\]", str(x))
+    if not m:
+        return f"<div class='ovl'>{esc}</div>"
+    tid = m.group(1)
+    c = _OV_CMAP.setdefault(tid, _OV_TASK_COLORS[len(_OV_CMAP) % len(_OV_TASK_COLORS)])
+    esc = esc.replace(f"[{tid}]", f"<b style='color:{c}'>[{tid}]</b>", 1)
+    return f"<div class='ovl' style='border-left:4px solid {c};padding-left:6px;background:{c}14'>{esc}</div>"
+
 def _session_summary(s: dict) -> str:
     stt = _session_stats(s["df"])
     txt = f"🕒 {_fmt_ts(s['start'], with_date=False)}　{s['mode']}｜{s['task']}"
@@ -1806,7 +1821,7 @@ def _render_student_week(stu_name: str):
     for d in _dates8:
         lines = cells.get(d.strftime("%Y-%m-%d"), [])
         if lines:
-            _h.append("<td class='ovhas'>" + "".join(f"<div class='ovl'>{_html.escape(x)}</div>" for x in lines) + "</td>")
+            _h.append("<td class='ovhas'>" + "".join(_ov_line(x) for x in lines) + "</td>")
         else:
             _h.append("<td class='ovnone'><span class='ovpr'>沒有作答</span></td>")  # V2.33
     _h.append("</tr></tbody></table></div>")
@@ -1820,7 +1835,7 @@ def _render_student_week(stu_name: str):
         lines = cells.get(d.strftime("%Y-%m-%d"), [])
         if lines:
             _v.append(f"<div class='{_cls}'><div class='ovmh'>{_hd}</div><div class='ovmb'>"
-                      + "".join(f"<div class='ovl'>{_html.escape(x)}</div>" for x in lines) + "</div></div>")
+                      + "".join(_ov_line(x) for x in lines) + "</div></div>")
         else:
             _v.append(f"<div class='{_cls} ovmempty'><div class='ovmh'>{_hd}　<span class='ovpr'>沒有作答</span></div></div>")
     _v.append("</div>")
@@ -2354,7 +2369,7 @@ def _render_overview_tab():
             lines = my.get(ds, [])
             _csv[ds] = "\n".join(lines)
             if lines:
-                _h.append("<td class='ovhas'>" + "".join(f"<div class='ovl'>{_html.escape(x)}</div>" for x in lines) + "</td>")
+                _h.append("<td class='ovhas'>" + "".join(_ov_line(x) for x in lines) + "</td>")
             else:
                 _h.append("<td class='ovnone'></td>")
         _h.append("</tr>")
@@ -2363,7 +2378,7 @@ def _render_overview_tab():
 
     _active = sum(1 for nm in df_s["_nm"] if cells.get(nm))
     st.caption(f"輸出時間：{_now.strftime('%Y-%m-%d %H:%M')}　｜　{_d_from} ～ {_d_to}　｜　學生 {len(df_s)} 位，其中 {_active} 位這 30 天有作答")
-    st.caption("🔤單字＝單字題　📝文法＝單選、重組　📖閱讀＝閱讀單句、閱讀重組　🗣️對話＝對話練習（句數＋自評說對了的比例）　｜　名字下面的小表格是最近 7／14／30 天的作答天數、測驗題數和正確率（＋練＝練習題數）：綠≥80%、黃60–79%、紅<60%")
+    st.caption("🔤單字＝單字題　📝文法＝單選、重組　📖閱讀＝閱讀單句、閱讀重組　🗣️對話＝對話練習（句數＋自評說對了的比例）　｜　名字下面的小表格是最近 7／14／30 天的作答天數、測驗題數和正確率（＋練＝練習題數）：綠≥80%、黃60–79%、紅<60%　｜　同一個任務編號（[T…]）用同一個顏色")
     st.markdown(_css + "".join(_h), unsafe_allow_html=True)
     st.download_button("⬇️ 下載這張表（CSV，可用 Excel 開）",
                        pd.DataFrame(_csv_rows).to_csv(index=False).encode("utf-8-sig"),
