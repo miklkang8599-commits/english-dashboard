@@ -1001,7 +1001,8 @@ _OV_TASK_COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#0fa3
 _OV_CMAP = {}
 
 def _ov_line(x: str) -> str:
-    esc = _html.escape(str(x))
+    import html as _hl  # V2.62：_html 只在別的函式裡 import，這裡自己 import
+    esc = _hl.escape(str(x))
     m = re.search(r"\[(T\d+)\]", str(x))
     if not m:
         return f"<div class='ovl'>{esc}</div>"
