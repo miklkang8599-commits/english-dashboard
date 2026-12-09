@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.64                                     ║
+# ║  dashboard.py  V2.65                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -26,7 +26,8 @@ _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
 # V2.64：記憶體——每 5 分鐘在伺服器紀錄寫 [MEM]、單次畫面多用 10MB 以上也記一行；題庫改全部共用一份；題目查詢結果最多存 100 份
-DASHBOARD_VERSION = "2.64"
+# V2.65：老師畫面標題下顯示這個網站的記憶體和在線人數，每 30 秒自動更新
+DASHBOARD_VERSION = "2.65"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2027,6 +2028,12 @@ _group = st.session_state.get('dash_group', '')
 _hc1, _hc2 = st.columns([5, 1])
 _hc1.title("📚 英文全能練習系統")
 _hc1.caption(f"V{DASHBOARD_VERSION}　{'👤 ' + _name if _name else ''}" + ("　👩‍🏫 老師檢視" if st.session_state.get("dash_view_stu") and st.session_state.get("dash_view_teacher") else ""))
+if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新，只更新這一行）
+    @st.fragment(run_every=30)
+    def _mem_badge():
+        st.caption(f"🧠 學習報告網站　記憶體 {_mem_mb()} MB｜在線 {_mem_sessions()} 人｜{get_now().strftime('%H:%M:%S')} 更新")
+    with _hc1:
+        _mem_badge()
 if _hc2.button("登出", key="logout_btn"):
     st.query_params.clear()
     for k in ['dash_logged_in','dash_role','dash_name','dash_group','dash_view_stu','dash_view_teacher',
