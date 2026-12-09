@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.63                                     ║
+# ║  dashboard.py  V2.64                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,8 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.63"
+# V2.64：記憶體——每 5 分鐘在伺服器紀錄寫 [MEM]、單次畫面多用 10MB 以上也記一行；題庫改全部共用一份；題目查詢結果最多存 100 份
+DASHBOARD_VERSION = "2.64"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -51,6 +52,53 @@ ASSIGN_COLS = {
 def get_now():
     from zoneinfo import ZoneInfo
     return datetime.now(ZoneInfo("Asia/Taipei"))
+
+# V2.64：記憶體監看（Streamlit 免費方案約 1GB，超過會被直接關掉、紀錄裡沒有錯誤訊息）
+def _mem_mb():
+    try:
+        with open("/proc/self/status") as _f:
+            for _ln in _f:
+                if _ln.startswith("VmRSS:"):
+                    return round(int(_ln.split()[1]) / 1024)
+    except Exception:
+        return None
+    return None
+
+def _mem_sessions():
+    try:
+        from streamlit.runtime import get_instance as _gi
+        return len(_gi()._session_mgr.list_active_sessions())
+    except Exception:
+        return None
+
+@st.cache_resource
+def _mem_state():
+    return {"last": 0.0}
+
+def _mem_log():
+    try:
+        import time as _tm
+        _s = _mem_state()
+        if _tm.time() - _s["last"] >= 300:
+            _s["last"] = _tm.time()
+            _before = _mem_mb()
+            try:  # 把已釋放的記憶體還給系統（Linux glibc）
+                import gc as _gc, ctypes as _ct
+                _gc.collect()
+                _ct.CDLL("libc.so.6").malloc_trim(0)
+            except Exception:
+                pass
+            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
+    except Exception:
+        pass
+
+def _mem_run_end(who):
+    _a, _b = st.session_state.get("_mem_run_start"), _mem_mb()
+    if _a is not None and _b is not None and _b - _a >= 10:
+        print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} {who}畫面 {_a}→{_b}MB (+{_b - _a}) sessions={_mem_sessions()}", flush=True)
+
+_mem_log()
+st.session_state["_mem_run_start"] = _mem_mb()
 
 def is_admin(group_id):
     return str(group_id).upper() in ["ADMIN", "TEACHER"]
@@ -229,8 +277,21 @@ _QTYPE_SHEETS = {
     "聽力單字":{"sheet": "聽力單字","key": ["版本","單元編號","組編號","符號編號"],           "content": "",               "answer": "單字",            "prefix": "LP"},
 }
 
-@st.cache_data(ttl=600)
+# V2.64：st.cache_data 每次呼叫都複製一份整張題庫（單選一萬多題）→ 改 cache_resource 全部共用一份，
+#        回傳淺複製（pandas 3 copy-on-write：呼叫端修改不會影響共用的那份）
+@st.cache_resource(ttl=600, show_spinner=False)
+def _load_question_sheet_shared(sheet_name: str) -> pd.DataFrame:
+    try:
+        conn = st.connection("gsheets", type=GSheetsConnection)
+        return conn.read(worksheet=sheet_name, ttl=600).fillna("").astype(str)
+    except:
+        return pd.DataFrame()
+
 def load_question_sheet(sheet_name: str) -> pd.DataFrame:
+    return _load_question_sheet_shared(sheet_name).copy(deep=False)
+load_question_sheet.clear = _load_question_sheet_shared.clear
+
+def _load_question_sheet_old(sheet_name: str) -> pd.DataFrame:
     try:
         conn = st.connection("gsheets", type=GSheetsConnection)
         df   = conn.read(worksheet=sheet_name, ttl=600).fillna("").astype(str)
@@ -1093,7 +1154,7 @@ def _try_int(p) -> bool:
     except Exception:
         return False
 
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=600, max_entries=100)  # V2.64：最多存 100 份（原本沒上限）
 def build_question_lookup(qids: tuple) -> dict:
     """給定一組 question_id，回傳 {qid: {'題目': ..., '答案': ...}} 字典"""
     by_type = {}
@@ -2113,6 +2174,10 @@ if _role == "student":
                              })
             else:
                 st.info("目前沒有指派給你的進行中任務")
+    try:
+        _mem_run_end("學生")  # V2.64
+    except Exception:
+        pass
     st.stop()
 
 # ── V2.18：學習總覽（左邊學生、上面日期，最近 30 天，第一欄＝今天）─────────────────
@@ -2618,3 +2683,9 @@ with tab_tasks:
 
 st.divider()
 st.caption(f"英文全能練習系統 學習報告 V{DASHBOARD_VERSION}　© 2026")
+
+# V2.64：這次畫面重跑前後的記憶體差（多 10MB 以上才記，看哪個動作最吃記憶體）
+try:
+    _mem_run_end("老師")
+except Exception:
+    pass
