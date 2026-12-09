@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.62                                     ║
+# ║  dashboard.py  V2.63                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -25,7 +25,7 @@ def _keepalive():
 _keepalive()
 
 # ── 常數 ──────────────────────────────────────────────────────────────────────
-DASHBOARD_VERSION = "2.62"
+DASHBOARD_VERSION = "2.63"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -594,6 +594,47 @@ def _rm_range(g) -> str:
         return "題號" + "、".join(str(x) for x in v[:12]) + ("…" if len(v) > 12 else "")
     return "題號" + "、".join(ns[:12]) + ("…" if len(ns) > 12 else "")
 
+def _num_range(ns) -> str:
+    """V2.63：一串題號 → 題號1–38／題號1、3、5"""
+    if all(x.isdigit() for x in ns):
+        v = sorted(int(x) for x in ns)
+        if len(v) == 1:
+            return f"題號{v[0]}"
+        if v[-1] - v[0] + 1 == len(v):
+            return f"題號{v[0]}–{v[-1]}"
+        return "題號" + "、".join(str(x) for x in v[:12]) + ("…" if len(v) > 12 else "")
+    return "題號" + "、".join(ns[:12]) + ("…" if len(ns) > 12 else "")
+
+def _lesson_range(g) -> str:
+    """V2.63：拼單字（V_）和單選加「冊/課＋題號」——題號每一冊每一課都從 1 開始編，所以要連冊、課一起寫"""
+    grp = {}
+    try:
+        for q in g["題目ID"].astype(str):
+            if q.startswith("JP-"):
+                continue
+            pre = q.split("_")[0]
+            if pre in ("RM", "R", "LS", "LP"):
+                continue
+            p = _parse_qid(q) or {}
+            if pre != "V" and p.get("題型") not in ("單選", "文意文法"):
+                continue
+            n = str(p.get("句編號", "") or "").strip()
+            if not n:
+                continue
+            k = (str(p.get("冊編號", "") or "").strip(), str(p.get("課編號", "") or "").strip())
+            lst = grp.setdefault(k, [])
+            if n not in lst:
+                lst.append(n)
+    except Exception:
+        return ""
+    parts = []
+    for (vol, course), ns in grp.items():
+        lab = (f"冊{vol}" if vol and vol != "全" else "") + (f"課{course}" if course and course != "全" else "")
+        parts.append((lab + " " if lab else "") + _num_range(ns))
+    if len(parts) > 4:
+        parts = parts[:4] + ["…"]
+    return "、".join(parts)
+
 def _jp_play(name: str, qid: str):
     """V2.59：播放這一句的錄音（練習系統 V2.9.604 起存在 dialog_audio/jp/<姓名雜湊>/<題目ID>/時間.wav，新到舊最多 5 段）"""
     name = str(name or "").strip()
@@ -1009,7 +1050,7 @@ def _ov_line(x: str) -> str:
     tid = m.group(1)
     c = _OV_CMAP.setdefault(tid, _OV_TASK_COLORS[len(_OV_CMAP) % len(_OV_TASK_COLORS)])
     esc = esc.replace(f"[{tid}]", f"<b style='color:{c}'>[{tid}]</b>", 1)
-    return f"<div class='ovl' style='border-left:4px solid {c};padding-left:6px;background:{c}14'>{esc}</div>"
+    return f"<div class='ovl' style='border-left:4px solid {c};padding-left:6px;background:{c}26'>{esc}</div>"
 
 def _session_summary(s: dict) -> str:
     stt = _session_stats(s["df"])
@@ -1020,6 +1061,8 @@ def _session_summary(s: dict) -> str:
     if _na: txt += f"　{_na}篇"
     _rr = _rm_range(s["df"])  # V2.61：閱讀題加題號
     if _rr: txt += f"（{_rr}）"
+    _lr = _lesson_range(s["df"])  # V2.63：拼單字、單選加冊／課＋題號
+    if _lr: txt += f"（{_lr}）"
     if stt["test"]: txt += f"　測驗{stt['test']}題 ✅{stt['ok']} ❌{stt['err']}（{stt['rate']}）"
     if stt["rd"]: txt += f"　🎤朗讀{stt['rd']}句 平均{stt['rd_avg']:.0f}分"
     if stt["prac"]: txt += f"　練習{stt['prac']}題"
