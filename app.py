@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.66                                     ║
+# ║  dashboard.py  V2.67                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -28,7 +28,8 @@ _keepalive()
 # V2.64：記憶體——每 5 分鐘在伺服器紀錄寫 [MEM]、單次畫面多用 10MB 以上也記一行；題庫改全部共用一份；題目查詢結果最多存 100 份
 # V2.65：老師畫面標題下顯示這個網站的記憶體和在線人數，每 30 秒自動更新
 # V2.66：登入畫面關閉瀏覽器自動完成，不顯示、不記住之前登入過的帳號密碼（和練習網站一樣）
-DASHBOARD_VERSION = "2.66"
+# V2.67：老師畫面記憶體下面列出在線人名（老師／老師開的學生報告／學生或家長自己看），每 30 秒更新
+DASHBOARD_VERSION = "2.67"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -72,6 +73,33 @@ def _mem_sessions():
         return len(_gi()._session_mgr.list_active_sessions())
     except Exception:
         return None
+
+def _online_groups():
+    """V2.67：在線的人分三類：老師、老師開的學生報告、學生／家長自己看；同名多分頁算 ×N，未登入另計"""
+    _g = {"t": {}, "tv": {}, "s": {}}
+    _anon = 0
+    try:
+        from streamlit.runtime import get_instance as _gi
+        for _si in list(_gi()._session_mgr.list_active_sessions()):
+            try:
+                _ss = _si.session.session_state
+                _get = lambda k: _ss[k] if k in _ss else None
+                if not _get("dash_logged_in"):
+                    _anon += 1
+                    continue
+                _n = str(_get("dash_name") or "").strip() or "?"
+                if _get("dash_role") in ("admin", "teacher"):
+                    _k = "t"
+                elif _get("dash_view_stu") and _get("dash_view_teacher"):
+                    _k = "tv"
+                else:
+                    _k = "s"
+                _g[_k][_n] = _g[_k].get(_n, 0) + 1
+            except Exception:
+                _anon += 1
+    except Exception:
+        pass
+    return _g, _anon
 
 @st.cache_resource
 def _mem_state():
@@ -2034,6 +2062,10 @@ if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新
     @st.fragment(run_every=30)
     def _mem_badge():
         st.caption(f"🧠 學習報告網站　記憶體 {_mem_mb()} MB｜在線 {_mem_sessions()} 人｜{get_now().strftime('%H:%M:%S')} 更新")
+        _og, _oa = _online_groups()  # V2.67
+        _fmt = lambda d: "、".join(f"{n}×{c}" if c > 1 else n for n, c in sorted(d.items())) or "（無）"
+        st.caption(f"👩‍🏫 老師 {len(_og['t'])}：{_fmt(_og['t'])}｜📋 老師開的報告 {sum(_og['tv'].values())} 頁：{_fmt(_og['tv'])}"
+                   f"｜👤 學生/家長 {len(_og['s'])}：{_fmt(_og['s'])}" + (f"｜未登入 {_oa} 頁" if _oa else ""))
     with _hc1:
         _mem_badge()
 if _hc2.button("登出", key="logout_btn"):
