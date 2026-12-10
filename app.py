@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.65                                     ║
+# ║  dashboard.py  V2.66                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -27,7 +27,8 @@ _keepalive()
 # ── 常數 ──────────────────────────────────────────────────────────────────────
 # V2.64：記憶體——每 5 分鐘在伺服器紀錄寫 [MEM]、單次畫面多用 10MB 以上也記一行；題庫改全部共用一份；題目查詢結果最多存 100 份
 # V2.65：老師畫面標題下顯示這個網站的記憶體和在線人數，每 30 秒自動更新
-DASHBOARD_VERSION = "2.65"
+# V2.66：登入畫面關閉瀏覽器自動完成，不顯示、不記住之前登入過的帳號密碼（和練習網站一樣）
+DASHBOARD_VERSION = "2.66"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -1997,8 +1998,9 @@ if not st.session_state.get('dash_logged_in'):
     with col2:
         st.markdown("### 🔐 請登入")
         with st.form("login_form"):
-            account = st.text_input("帳號", key="dash_account")
-            pwd     = st.text_input("密碼", type="password", key="dash_pwd")
+            # V2.66：關閉瀏覽器自動完成，不顯示之前登入過的帳號密碼
+            account = st.text_input("帳號", key="dash_account", autocomplete="off")
+            pwd     = st.text_input("密碼", type="password", key="dash_pwd", autocomplete="new-password")
             submitted = st.form_submit_button("登入", use_container_width=True, type="primary")
             if submitted:
                 result = _login_check(account.strip(), pwd.strip())
