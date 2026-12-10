@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.67                                     ║
+# ║  dashboard.py  V2.68                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -29,7 +29,8 @@ _keepalive()
 # V2.65：老師畫面標題下顯示這個網站的記憶體和在線人數，每 30 秒自動更新
 # V2.66：登入畫面關閉瀏覽器自動完成，不顯示、不記住之前登入過的帳號密碼（和練習網站一樣）
 # V2.67：老師畫面記憶體下面列出在線人名（老師／老師開的學生報告／學生或家長自己看），每 30 秒更新
-DASHBOARD_VERSION = "2.67"
+# V2.68：記憶體——題庫重讀時內容沒變就沿用同一份（原本每 10 分鐘多一份、索引又抓著舊的一小時）；日文句子索引全站共用一份（原本每次呼叫複製一份）；查題目改用索引（原本每一題都掃整張題庫）；記憶體偏高時每 5 分鐘寫明細
+DASHBOARD_VERSION = "2.68"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -127,7 +128,50 @@ def _mem_run_end(who):
     if _a is not None and _b is not None and _b - _a >= 10:
         print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} {who}畫面 {_a}→{_b}MB (+{_b - _a}) sessions={_mem_sessions()}", flush=True)
 
+@st.cache_resource
+def _mem_detail_watch():
+    """V2.68：記憶體 600MB 以上時，每 5 分鐘在伺服器紀錄寫一行明細（存活表格、真正不同份數、舊執行份數）"""
+    import threading, time as _tm
+    def _loop():
+        _wait = 60
+        while True:
+            _tm.sleep(_wait)
+            _wait = 300
+            try:
+                if (_mem_mb() or 0) < 600:
+                    continue
+                import gc as _gc, collections as _col
+                _objs = _gc.get_objects()
+                _ns = sum(1 for o in _objs if type(o) is dict and "DASHBOARD_VERSION" in o and "_qv_index" in o)
+                _n, _roots, _shape = 0, _col.Counter(), {}
+                for o in _objs:
+                    if type(o) is pd.DataFrame:
+                        _n += 1
+                        if len(o) >= 1000:
+                            try:
+                                _a = o._mgr.arrays[0]
+                                _a = getattr(_a, "_ndarray", None) if getattr(_a, "_ndarray", None) is not None else getattr(_a, "_pa_array", _a)
+                                while getattr(_a, "base", None) is not None:
+                                    _a = _a.base
+                                _roots[id(_a)] += 1
+                                _shape[id(_a)] = f"{len(o)}x{len(o.columns)}"
+                            except Exception:
+                                pass
+                _nobj = len(_objs)
+                del _objs
+                print(f"[MEM明細] {get_now().strftime('%m-%d %H:%M')} rss={_mem_mb()}MB sessions={_mem_sessions()} "
+                      f"表格{_n}個 舊執行{_ns}份 物件{_nobj}個 大表格真正{len(_roots)}份("
+                      + ",".join(f"{_shape[k]}共用{v}" for k, v in _roots.most_common(8)) + ")", flush=True)
+            except Exception:
+                pass
+    threading.Thread(target=_loop, daemon=True, name="mem-detail").start()
+    return True
+
 _mem_log()
+try:
+    _mem_detail_watch()  # V2.68
+except Exception:
+    pass
 st.session_state["_mem_run_start"] = _mem_mb()
 
 def is_admin(group_id):
@@ -309,13 +353,30 @@ _QTYPE_SHEETS = {
 
 # V2.64：st.cache_data 每次呼叫都複製一份整張題庫（單選一萬多題）→ 改 cache_resource 全部共用一份，
 #        回傳淺複製（pandas 3 copy-on-write：呼叫端修改不會影響共用的那份）
+@st.cache_resource
+def _sheet_reuse_store():
+    import threading
+    return {"lock": threading.Lock(), "d": {}}
+
 @st.cache_resource(ttl=600, show_spinner=False)
 def _load_question_sheet_shared(sheet_name: str) -> pd.DataFrame:
     try:
         conn = st.connection("gsheets", type=GSheetsConnection)
-        return conn.read(worksheet=sheet_name, ttl=600).fillna("").astype(str)
+        _new = conn.read(worksheet=sheet_name, ttl=600).fillna("").astype(str)
     except:
         return pd.DataFrame()
+    # V2.68：內容和上一份一模一樣就繼續用上一份（不然每 10 分鐘多一份，被索引和開著的分頁抓著不放）
+    try:
+        _s = _sheet_reuse_store()
+        with _s["lock"]:
+            _old = _s["d"].get(sheet_name)
+            if (isinstance(_old, pd.DataFrame) and _old.shape == _new.shape
+                    and list(_old.columns) == list(_new.columns) and _old.equals(_new)):
+                return _old
+            _s["d"][sheet_name] = _new
+    except Exception:
+        pass
+    return _new
 
 def load_question_sheet(sheet_name: str) -> pd.DataFrame:
     return _load_question_sheet_shared(sheet_name).copy(deep=False)
@@ -616,7 +677,7 @@ def _qv_ans_map(tdf) -> dict:
         pass
     return out
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_resource(ttl=600, show_spinner=False)  # V2.68：全站共用一份（cache_data 每次呼叫都複製整個字典）
 def _jp_index() -> dict:
     """V2.58：日文句子工作表（題目ID → 那一列）"""
     df = load_question_sheet("日文句子")
@@ -1222,8 +1283,22 @@ def build_question_lookup(qids: tuple) -> dict:
         missing     = [c for c in check_cols if c not in df.columns]
         if missing:
             continue
+        try:  # V2.68：先用題庫索引直接找到那一列（原本每一題都對整張題庫逐欄比對，很慢又吃記憶體）
+            _qidx = _qv_index(cfg["sheet"], tuple(key_cols))
+        except Exception:
+            _qidx = None
         for qid in ids:
             p = parsed[qid]
+            if _qidx and _qidx.get("df") is not None and all(p.get(c, "") != "" for c in key_cols):
+                _ri = _qidx["rows"].get(_qv_key(cfg["sheet"], [p.get(c, "") for c in key_cols]))
+                if _ri is not None:
+                    _idf = _qidx["df"]
+                    if not content_col or content_col in _idf.columns:
+                        row = _idf.iloc[_ri]
+                        content = str(row[content_col]) if content_col else ""
+                        answer  = str(row[answer_col])  if answer_col and answer_col in _idf.columns else ""
+                        result[qid] = _qlk_info(cfg["sheet"], row, _idf, content, answer)
+                        continue
             mask = pd.Series([True] * len(df), index=df.index)
             for col in key_cols:
                 if col in p and col in df.columns and p[col] != "":
