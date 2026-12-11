@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.71                                     ║
+# ║  dashboard.py  V2.72                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -33,7 +33,8 @@ _keepalive()
 # V2.69：沒人在線 10 分鐘就把所有快取清空、記憶體還給系統（舊版程式留下的題庫副本也一起清掉；下一位進來會重新讀）
 # V2.70：記錄家長（家長連結）和學生（帳號登入）打開學習報告，老師畫面新增「家長/學生查看紀錄」統計
 # V2.71：家長/學生查看紀錄改成「左邊全部學生、上面日期」的總覽表，每格列出當天打開的時間
-DASHBOARD_VERSION = "2.71"
+# V2.72：查看紀錄表每個日期下面加當天統計（家長幾位／幾次、學生幾位／幾次）
+DASHBOARD_VERSION = "2.72"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2782,11 +2783,22 @@ def _render_visits_tab():
 .vp {{ color:#8e4ec6; font-weight:600; }}
 .vs {{ color:#30a46c; font-weight:600; }}
 .vp span, .vs span {{ font-weight:normal; opacity:.85; }}
+.vday {{ font-size:11px; font-weight:normal; margin-top:2px; line-height:1.4; }}
+.vtbl th.vtoday .vp, .vtbl th.vtoday .vs {{ color:#fff; }}
 </style>"""
-    _h = ["<div class='vwrap'><table class='vtbl'><thead><tr><th class='vname'>學生</th>"]
+    # V2.72：當天統計（只算表格裡列出的學生）
+    _shown_nm = set(tb["姓名"].tolist())
+    _h = ["<div class='vwrap'><table class='vtbl'><thead><tr><th class='vname'>學生<div class='vday'>每天：幾位／幾次</div></th>"]
     for _i, _d in enumerate(_dates):
         _lb = f"{_d.strftime('%m-%d')}（{_WEEKDAY_CN[_d.weekday()]}）"
-        _h.append(f"<th class='vtoday'>今天 {_lb}</th>" if _i == 0 else f"<th>{_lb}</th>")
+        _ds0 = _d.strftime("%Y-%m-%d")
+        _st = {}
+        for _k in ("家長連結", "學生登入"):
+            _per = [len(c.get(_k, [])) for (n, ds), c in _cell.items() if ds == _ds0 and n in _shown_nm and c.get(_k)]
+            _st[_k] = (len(_per), sum(_per))
+        _day = (f"<div class='vday'><span class='vp'>🔗家長 {_st['家長連結'][0]} 位／{_st['家長連結'][1]} 次</span><br>"
+                f"<span class='vs'>🔑學生 {_st['學生登入'][0]} 位／{_st['學生登入'][1]} 次</span></div>")
+        _h.append(f"<th class='vtoday'>今天 {_lb}{_day}</th>" if _i == 0 else f"<th>{_lb}{_day}</th>")
     _h.append("</tr></thead><tbody>")
     _csv_rows = []
     for _, r in tb.iterrows():
