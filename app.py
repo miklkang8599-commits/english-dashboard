@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.72                                     ║
+# ║  dashboard.py  V2.73                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -34,7 +34,8 @@ _keepalive()
 # V2.70：記錄家長（家長連結）和學生（帳號登入）打開學習報告，老師畫面新增「家長/學生查看紀錄」統計
 # V2.71：家長/學生查看紀錄改成「左邊全部學生、上面日期」的總覽表，每格列出當天打開的時間
 # V2.72：查看紀錄表每個日期下面加當天統計（家長幾位／幾次、學生幾位／幾次）
-DASHBOARD_VERSION = "2.72"
+# V2.73：作答明細有朗讀分數時多一欄「分數」（日文跟讀 AI 評分、英文朗讀），學生答案欄改名「學生答案／AI 聽到」
+DASHBOARD_VERSION = "2.73"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -569,7 +570,14 @@ def _render_detail(tdf, key=None):
             detail.loc[_ec, "題目ID"] = _q_en
     if "答題秒數" in detail.columns:
         detail["答題時間"] = detail["答題秒數"].apply(_fmt_elapsed)
-    ordered = [c for c in ["時間","文章","題目ID","結果","學生答案","正確答案","答題時間"] if c in detail.columns]
+    # V2.73：朗讀（日文跟讀 AI 評分）有分數時多一欄
+    _has_sc = False
+    if "分數" in detail.columns:
+        _scn = pd.to_numeric(detail["分數"], errors="coerce")
+        _has_sc = bool(_scn.notna().any())
+        detail["分數"] = [f"{v:.0f} 分" if pd.notna(v) else "" for v in _scn]
+    ordered = [c for c in ["時間","文章","題目ID","結果"] + (["分數"] if _has_sc else []) +
+               ["學生答案","正確答案","答題時間"] if c in detail.columns]
     col_cfg_d = {}
     if "時間"     in detail.columns: col_cfg_d["時間"]     = st.column_config.TextColumn("時間",     width=70)
     if "結果"     in detail.columns: col_cfg_d["結果"]     = st.column_config.TextColumn("結果",     width=30)
@@ -578,6 +586,10 @@ def _render_detail(tdf, key=None):
     if "題目ID"   in detail.columns: col_cfg_d["題目ID"]   = st.column_config.TextColumn("題目",     width=None)
     if "文章"     in detail.columns: col_cfg_d["文章"]     = st.column_config.TextColumn("文章（同一篇＝同一個題組）", width=200)
     if "答題時間" in detail.columns: col_cfg_d["答題時間"] = st.column_config.TextColumn("答題時間", width=60)
+    if _has_sc:
+        col_cfg_d["分數"] = st.column_config.TextColumn("分數", width=50)
+        if "學生答案" in col_cfg_d:
+            col_cfg_d["學生答案"] = st.column_config.TextColumn("學生答案／AI 聽到", width=None)
     if key and "題目ID" in tdf.columns:
         # V2.47：點一題只重畫這張表（不會整份報告、8 天總覽一起變灰重跑），選另一題直接換過去
         try:
