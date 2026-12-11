@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.69                                     ║
+# ║  dashboard.py  V2.70                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -31,7 +31,8 @@ _keepalive()
 # V2.67：老師畫面記憶體下面列出在線人名（老師／老師開的學生報告／學生或家長自己看），每 30 秒更新
 # V2.68：記憶體——題庫重讀時內容沒變就沿用同一份（原本每 10 分鐘多一份、索引又抓著舊的一小時）；日文句子索引全站共用一份（原本每次呼叫複製一份）；查題目改用索引（原本每一題都掃整張題庫）；記憶體偏高時每 5 分鐘寫明細
 # V2.69：沒人在線 10 分鐘就把所有快取清空、記憶體還給系統（舊版程式留下的題庫副本也一起清掉；下一位進來會重新讀）
-DASHBOARD_VERSION = "2.69"
+# V2.70：記錄家長（家長連結）和學生（帳號登入）打開學習報告，老師畫面新增「家長/學生查看紀錄」統計
+DASHBOARD_VERSION = "2.70"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2155,6 +2156,16 @@ _role  = st.session_state.get('dash_role', 'admin')
 _name  = st.session_state.get('dash_name', '')
 _group = st.session_state.get('dash_group', '')
 
+# V2.70：記錄學生／家長打開學習報告（每個分頁記一次；老師從名單點開的不記）
+if _role == "student" and not st.session_state.get("_visit_logged"):
+    st.session_state["_visit_logged"] = True
+    if not st.session_state.get("dash_view_teacher"):
+        try:
+            get_supabase().table("report_visits").insert(
+                {"name": str(_name).strip(), "kind": "家長連結" if st.session_state.get("dash_view_stu") else "學生登入"}).execute()
+        except Exception:
+            pass
+
 _hc1, _hc2 = st.columns([5, 1])
 _hc1.title("📚 英文全能練習系統")
 _hc1.caption(f"V{DASHBOARD_VERSION}　{'👤 ' + _name if _name else ''}" + ("　👩‍🏫 老師檢視" if st.session_state.get("dash_view_stu") and st.session_state.get("dash_view_teacher") else ""))
@@ -2171,7 +2182,7 @@ if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新
 if _hc2.button("登出", key="logout_btn"):
     st.query_params.clear()
     for k in ['dash_logged_in','dash_role','dash_name','dash_group','dash_view_stu','dash_view_teacher',
-              'rpt_stu_data','rpt_assign_json','rpt_all_range','rpt_collapse_ver']:
+              'rpt_stu_data','rpt_assign_json','rpt_all_range','rpt_collapse_ver','_visit_logged']:
         st.session_state.pop(k, None)
     st.rerun()
 
@@ -2634,8 +2645,127 @@ def _render_overview_tab():
                        pd.DataFrame(_csv_rows).to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"學習總覽_{_d_to}.csv", mime="text/csv", key="ov_csv")
 
+# ── V2.70：家長／學生查看學習報告紀錄 ─────────────────────────────────────────
+_VISITS_SQL = """create table if not exists report_visits (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  name text not null,
+  kind text not null
+);
+create index if not exists report_visits_created_at on report_visits (created_at);"""
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_report_visits(date_from: str):
+    try:
+        res = (get_supabase().table("report_visits").select("created_at,name,kind")
+               .gte("created_at", date_from).order("created_at", desc=True).limit(10000).execute())
+        return pd.DataFrame(res.data or []), ""
+    except Exception as e:
+        return pd.DataFrame(), f"{type(e).__name__}: {e}"[:300]
+
+def _render_visits_tab():
+    st.subheader("👪 家長／學生查看學習報告紀錄")
+    st.caption("從 V2.70 開始記錄。🔗 家長＝從進度表的家長連結打開；🔑 學生＝學生用帳號密碼登入。"
+               "每打開一次（一個分頁）記一次，重新整理也算一次；老師從學生名單點開的不算。")
+    _c1, _c2, _c3, _c4 = st.columns([2.2, 1.6, 1.6, 1])
+    _days = _c1.radio("期間", [1, 7, 30, 90], index=2, horizontal=True,
+                      format_func=lambda d: "今天" if d == 1 else f"最近 {d} 天", key="vis_days")
+    if _c4.button("🔄 重新整理", key="vis_reload"):
+        _load_report_visits.clear()
+    _now = get_now()
+    _from = (_now - timedelta(days=_days - 1)).strftime("%Y-%m-%d") + "T00:00:00+08:00"
+    dv, err = _load_report_visits(_from)
+    if err:
+        st.warning("讀不到查看紀錄（Supabase 可能還沒建立 report_visits 資料表）：" + err)
+        st.caption("請在 Supabase → SQL Editor 執行下面這段，建立資料表（只要做一次）：")
+        st.code(_VISITS_SQL, language="sql")
+        return
+
+    df_s = load_students()
+    if df_s.empty or "姓名" not in df_s.columns:
+        _students_load_failed("vis")
+        return
+    df_s = df_s[df_s["姓名"].astype(str).str.strip() != ""].copy()
+    for _c in ("分組", "學年"):
+        if _c not in df_s.columns:
+            df_s[_c] = ""
+    df_s = df_s[~df_s["分組"].astype(str).str.strip().str.upper().isin(["ADMIN", "TEACHER"])]
+    if "帳號" in df_s.columns:
+        _acc = df_s["帳號"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+        _acc = _acc.apply(lambda v: v.zfill(4) if v.isdigit() else v)
+        df_s = df_s[~_acc.isin({"0805"})]
+    df_s["_sy"] = pd.to_numeric(df_s["學年"].astype(str).str.strip(), errors="coerce").round().astype("Int64")
+    df_s["_gp"] = df_s["分組"].astype(str).str.strip()
+    df_s["_nm"] = df_s["姓名"].astype(str).str.strip()
+    df_s = df_s.drop_duplicates("_nm").sort_values(["_sy", "_gp", "_nm"])
+
+    if not dv.empty:
+        dv = dv.copy()
+        dv["_t"] = pd.to_datetime(dv["created_at"], utc=True, errors="coerce").dt.tz_convert("Asia/Taipei")
+        dv = dv[dv["_t"].notna()]
+        dv["_d"] = dv["_t"].dt.strftime("%Y-%m-%d")
+        dv["name"] = dv["name"].astype(str).str.strip()
+
+    def _agg(kind):
+        if dv.empty:
+            return {}
+        x = dv[dv["kind"] == kind]
+        return {n: (len(s), s["_d"].nunique(), s["_t"].max().strftime("%m-%d %H:%M")) for n, s in x.groupby("name")}
+    pa, sa = _agg("家長連結"), _agg("學生登入")
+
+    _yrs = sorted(int(v) for v in df_s["_sy"].dropna().unique().tolist())
+    _sel_y = _c2.multiselect("學年", _yrs, key="vis_years", placeholder="全部學年")
+    _show = _c3.selectbox("顯示", ["全部學生", "家長沒打開過", "學生沒登入過", "兩個都沒有"], key="vis_show")
+    if _sel_y:
+        df_s = df_s[df_s["_sy"].isin(_sel_y)]
+
+    rows = []
+    for _, r in df_s.iterrows():
+        nm = r["_nm"]
+        p, s = pa.get(nm, (0, 0, "")), sa.get(nm, (0, 0, ""))
+        rows.append({"學年": r["_sy"], "組別": r["_gp"], "姓名": nm,
+                     "🔗家長次數": p[0], "家長天數": p[1], "家長最近一次": p[2],
+                     "🔑學生次數": s[0], "學生天數": s[1], "學生最近一次": s[2]})
+    _known = set(df_s["_nm"].tolist())
+    if not _sel_y:  # 名單上找不到的名字（改名、刪除）也列出來
+        for nm in sorted((set(pa) | set(sa)) - _known):
+            p, s = pa.get(nm, (0, 0, "")), sa.get(nm, (0, 0, ""))
+            rows.append({"學年": pd.NA, "組別": "（名單上沒有）", "姓名": nm,
+                         "🔗家長次數": p[0], "家長天數": p[1], "家長最近一次": p[2],
+                         "🔑學生次數": s[0], "學生天數": s[1], "學生最近一次": s[2]})
+    tb = pd.DataFrame(rows)
+    if tb.empty:
+        st.info("沒有學生")
+        return
+    _np = int((tb["🔗家長次數"] > 0).sum())
+    _ns = int((tb["🔑學生次數"] > 0).sum())
+    _nn = int(((tb["🔗家長次數"] == 0) & (tb["🔑學生次數"] == 0)).sum())
+    _m1, _m2, _m3 = st.columns(3)
+    _m1.metric("🔗 家長打開過", f"{_np} / {len(tb)} 位", f"共 {int(tb['🔗家長次數'].sum())} 次", delta_color="off")
+    _m2.metric("🔑 學生登入過", f"{_ns} / {len(tb)} 位", f"共 {int(tb['🔑學生次數'].sum())} 次", delta_color="off")
+    _m3.metric("兩個都沒有", f"{_nn} 位", delta_color="off")
+    if _show == "家長沒打開過":
+        tb = tb[tb["🔗家長次數"] == 0]
+    elif _show == "學生沒登入過":
+        tb = tb[tb["🔑學生次數"] == 0]
+    elif _show == "兩個都沒有":
+        tb = tb[(tb["🔗家長次數"] == 0) & (tb["🔑學生次數"] == 0)]
+    st.dataframe(tb, hide_index=True, width="stretch")
+    st.download_button("⬇️ 下載這張表（CSV，可用 Excel 開）", tb.to_csv(index=False).encode("utf-8-sig"),
+                       file_name=f"家長學生查看紀錄_{_now.strftime('%Y-%m-%d')}.csv", mime="text/csv", key="vis_csv")
+    if not dv.empty:
+        with st.expander(f"📜 逐筆紀錄（{len(dv)} 筆，最新在上）"):
+            _det = dv[["_t", "name", "kind"]].head(2000).copy()
+            _det["_t"] = _det["_t"].dt.strftime("%m-%d %H:%M")
+            _det["kind"] = _det["kind"].map({"家長連結": "🔗 家長", "學生登入": "🔑 學生"}).fillna(_det["kind"])
+            st.dataframe(_det.rename(columns={"_t": "時間", "name": "姓名", "kind": "方式"}),
+                         hide_index=True, width="stretch")
+
 # ── Tab（教師/Admin 視角：全班）──────────────────────────────────────────────
-tab_report, tab_tasks, tab_overview = st.tabs(["👩‍🎓 學生學習報告", "📋 學生任務列表", "📅 學習總覽"])  # V2.20：學習總覽放最後
+tab_report, tab_tasks, tab_overview, tab_visits = st.tabs(["👩‍🎓 學生學習報告", "📋 學生任務列表", "📅 學習總覽", "👪 家長/學生查看紀錄"])  # V2.20：學習總覽放最後；V2.70：查看紀錄
+
+with tab_visits:
+    _render_visits_tab()
 
 with tab_overview:
     _render_overview_tab()
