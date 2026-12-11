@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.68                                     ║
+# ║  dashboard.py  V2.69                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -30,7 +30,8 @@ _keepalive()
 # V2.66：登入畫面關閉瀏覽器自動完成，不顯示、不記住之前登入過的帳號密碼（和練習網站一樣）
 # V2.67：老師畫面記憶體下面列出在線人名（老師／老師開的學生報告／學生或家長自己看），每 30 秒更新
 # V2.68：記憶體——題庫重讀時內容沒變就沿用同一份（原本每 10 分鐘多一份、索引又抓著舊的一小時）；日文句子索引全站共用一份（原本每次呼叫複製一份）；查題目改用索引（原本每一題都掃整張題庫）；記憶體偏高時每 5 分鐘寫明細
-DASHBOARD_VERSION = "2.68"
+# V2.69：沒人在線 10 分鐘就把所有快取清空、記憶體還給系統（舊版程式留下的題庫副本也一起清掉；下一位進來會重新讀）
+DASHBOARD_VERSION = "2.69"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -132,11 +133,35 @@ def _mem_run_end(who):
 def _mem_detail_watch():
     """V2.68：記憶體 600MB 以上時，每 5 分鐘在伺服器紀錄寫一行明細（存活表格、真正不同份數、舊執行份數）"""
     import threading, time as _tm
+    if any(t.name == "mem-detail2" and t.is_alive() for t in threading.enumerate()):
+        return True  # V2.69：已經有一條在跑（快取清空後不要再多開一條）
+    _clear_res, _clear_data = st.cache_resource.clear, st.cache_data.clear
     def _loop():
-        _wait = 60
+        _tick, _idle, _done = 0, 0, False
         while True:
-            _tm.sleep(_wait)
-            _wait = 300
+            _tm.sleep(60)
+            _tick += 1
+            try:  # V2.69：沒人在線滿 10 分鐘 → 清空全部快取、記憶體還給系統（每段沒人的時間只做一次）
+                if _mem_sessions() == 0:  # 讀不到人數(None)就當作有人
+                    _idle += 1
+                else:
+                    _idle, _done = 0, False
+                if _idle >= 10 and not _done and (_mem_mb() or 0) >= 450:
+                    _done = True
+                    _b = _mem_mb()
+                    _clear_res()
+                    _clear_data()
+                    import gc as _gc, ctypes as _ct
+                    _gc.collect()
+                    try:
+                        _ct.CDLL("libc.so.6").malloc_trim(0)
+                    except Exception:
+                        pass
+                    print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} 沒人在線，清空快取 {_b}→{_mem_mb()}MB", flush=True)
+            except Exception:
+                pass
+            if _tick % 5:
+                continue
             try:
                 if (_mem_mb() or 0) < 600:
                     continue
@@ -164,7 +189,7 @@ def _mem_detail_watch():
                       + ",".join(f"{_shape[k]}共用{v}" for k, v in _roots.most_common(8)) + ")", flush=True)
             except Exception:
                 pass
-    threading.Thread(target=_loop, daemon=True, name="mem-detail").start()
+    threading.Thread(target=_loop, daemon=True, name="mem-detail2").start()
     return True
 
 _mem_log()
