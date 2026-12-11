@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.70                                     ║
+# ║  dashboard.py  V2.71                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -32,7 +32,8 @@ _keepalive()
 # V2.68：記憶體——題庫重讀時內容沒變就沿用同一份（原本每 10 分鐘多一份、索引又抓著舊的一小時）；日文句子索引全站共用一份（原本每次呼叫複製一份）；查題目改用索引（原本每一題都掃整張題庫）；記憶體偏高時每 5 分鐘寫明細
 # V2.69：沒人在線 10 分鐘就把所有快取清空、記憶體還給系統（舊版程式留下的題庫副本也一起清掉；下一位進來會重新讀）
 # V2.70：記錄家長（家長連結）和學生（帳號登入）打開學習報告，老師畫面新增「家長/學生查看紀錄」統計
-DASHBOARD_VERSION = "2.70"
+# V2.71：家長/學生查看紀錄改成「左邊全部學生、上面日期」的總覽表，每格列出當天打開的時間
+DASHBOARD_VERSION = "2.71"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2668,8 +2669,8 @@ def _render_visits_tab():
     st.caption("從 V2.70 開始記錄。🔗 家長＝從進度表的家長連結打開；🔑 學生＝學生用帳號密碼登入。"
                "每打開一次（一個分頁）記一次，重新整理也算一次；老師從學生名單點開的不算。")
     _c1, _c2, _c3, _c4 = st.columns([2.2, 1.6, 1.6, 1])
-    _days = _c1.radio("期間", [1, 7, 30, 90], index=2, horizontal=True,
-                      format_func=lambda d: "今天" if d == 1 else f"最近 {d} 天", key="vis_days")
+    _days = _c1.radio("期間", [7, 14, 30], index=1, horizontal=True,
+                      format_func=lambda d: f"最近 {d} 天", key="vis_days")
     if _c4.button("🔄 重新整理", key="vis_reload"):
         _load_report_visits.clear()
     _now = get_now()
@@ -2750,8 +2751,75 @@ def _render_visits_tab():
         tb = tb[tb["🔑學生次數"] == 0]
     elif _show == "兩個都沒有":
         tb = tb[(tb["🔗家長次數"] == 0) & (tb["🔑學生次數"] == 0)]
-    st.dataframe(tb, hide_index=True, width="stretch")
-    st.download_button("⬇️ 下載這張表（CSV，可用 Excel 開）", tb.to_csv(index=False).encode("utf-8-sig"),
+    # V2.71：左邊全部學生、上面日期（第一欄今天），每格列出當天家長／學生打開的時間
+    import html as _html
+    try:
+        _dark = str(st.context.theme.type) == "dark"
+    except Exception:
+        _dark = False
+    _bg = "#0e1117" if _dark else "#ffffff"
+    _hbg = "#262730" if _dark else "#f0f2f6"
+    _nm_fg = "#ffffff" if _dark else "#000000"
+    _dates = [(_now - timedelta(days=i)).date() for i in range(_days)]
+    _cell = {}
+    if not dv.empty:
+        for _t, _n, _k in zip(dv["_t"], dv["name"], dv["kind"]):
+            _cell.setdefault((_n, _t.strftime("%Y-%m-%d")), {}).setdefault(_k, []).append(_t.strftime("%H:%M"))
+    _css = f"""<style>
+.vwrap {{ overflow:auto; max-height:78vh; border:1px solid rgba(128,128,128,.35); border-radius:8px; margin:6px 0 10px; }}
+.vtbl {{ border-collapse:separate; border-spacing:0; font-size:12.5px; }}
+.vtbl th, .vtbl td {{ border-right:1px solid rgba(128,128,128,.25); border-bottom:1px solid rgba(128,128,128,.25);
+  padding:4px 6px; vertical-align:top; text-align:left; }}
+.vtbl thead th {{ position:sticky; top:0; z-index:2; background:{_hbg}; white-space:nowrap; min-width:92px; }}
+.vtbl th.vtoday {{ background:#ff4b4b; color:#fff; }}
+.vtbl td.vname, .vtbl th.vname {{ position:sticky; left:0; z-index:1; background:{_bg}; white-space:nowrap; min-width:120px; }}
+.vtbl thead th.vname {{ z-index:3; background:{_hbg}; }}
+.vtbl td.vhas {{ background:rgba(0,144,255,.08); min-width:110px; }}
+.vtbl td.vnone {{ color:rgba(128,128,128,.6); }}
+.vbadge {{ padding:2px 9px; border-radius:6px; font-weight:700; font-size:14px; }}
+.vsub {{ font-size:11px; opacity:.7; }}
+.vtot {{ font-size:11px; margin-top:2px; }}
+.vp {{ color:#8e4ec6; font-weight:600; }}
+.vs {{ color:#30a46c; font-weight:600; }}
+.vp span, .vs span {{ font-weight:normal; opacity:.85; }}
+</style>"""
+    _h = ["<div class='vwrap'><table class='vtbl'><thead><tr><th class='vname'>學生</th>"]
+    for _i, _d in enumerate(_dates):
+        _lb = f"{_d.strftime('%m-%d')}（{_WEEKDAY_CN[_d.weekday()]}）"
+        _h.append(f"<th class='vtoday'>今天 {_lb}</th>" if _i == 0 else f"<th>{_lb}</th>")
+    _h.append("</tr></thead><tbody>")
+    _csv_rows = []
+    for _, r in tb.iterrows():
+        nm, sy = r["姓名"], r["學年"]
+        _has_sy = pd.notna(sy)
+        color = _year_color(sy)[0] if _has_sy else "#6b7280"
+        _sub = (f"{int(sy)}學年 " if _has_sy else "") + str(r["組別"])
+        _h.append(f"<tr><td class='vname'><span class='vbadge' style='background:{color}33;border:2px solid {color};color:{_nm_fg}'>"
+                  f"{_html.escape(nm)}</span><div class='vsub'>{_html.escape(_sub)}</div>"
+                  f"<div class='vtot'><span class='vp'>🔗家長 {r['🔗家長次數']} 次</span>　<span class='vs'>🔑學生 {r['🔑學生次數']} 次</span></div></td>")
+        _csv = r.to_dict()
+        for _d in _dates:
+            _ds = _d.strftime("%Y-%m-%d")
+            c = _cell.get((nm, _ds))
+            _txt = []
+            if c:
+                _lines = []
+                for _k, _lab, _cls in (("家長連結", "🔗 家長", "vp"), ("學生登入", "🔑 學生", "vs")):
+                    _ts = sorted(c.get(_k, []))
+                    if _ts:
+                        _shown = "、".join(_ts[:6]) + ("…" if len(_ts) > 6 else "")
+                        _lines.append(f"<div class='{_cls}'>{_lab}{(' ×' + str(len(_ts))) if len(_ts) > 1 else ''}"
+                                      f"　<span>{_shown}</span></div>")
+                        _txt.append(f"{_lab} {len(_ts)}次 {'、'.join(_ts)}")
+                _h.append("<td class='vhas'>" + "".join(_lines) + "</td>")
+            else:
+                _h.append("<td class='vnone'>—</td>")
+            _csv[_ds] = "\n".join(_txt)
+        _h.append("</tr>")
+        _csv_rows.append(_csv)
+    _h.append("</tbody></table></div>")
+    st.markdown(_css + "".join(_h), unsafe_allow_html=True)
+    st.download_button("⬇️ 下載這張表（CSV，可用 Excel 開）", pd.DataFrame(_csv_rows).to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"家長學生查看紀錄_{_now.strftime('%Y-%m-%d')}.csv", mime="text/csv", key="vis_csv")
     if not dv.empty:
         with st.expander(f"📜 逐筆紀錄（{len(dv)} 筆，最新在上）"):
