@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.74                                     ║
+# ║  dashboard.py  V2.75                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -36,7 +36,8 @@ _keepalive()
 # V2.72：查看紀錄表每個日期下面加當天統計（家長幾位／幾次、學生幾位／幾次）
 # V2.73：作答明細有朗讀分數時多一欄「分數」（日文跟讀 AI 評分、英文朗讀），學生答案欄改名「學生答案／AI 聽到」
 # V2.74：練習網站「📊 我的學習報告」按鈕開的連結（by=stu）記成學生自己開的；連結過期提示改成回練習網站再點一次或用帳號密碼登入
-DASHBOARD_VERSION = "2.74"
+# V2.75：首頁標題改成「📊 學習報告」並加「前往練習網站」（學生常和練習網站搞混）；學生登入改成和練習網站一樣比對 Google Sheets students 工作表（帳號、密碼去掉 .0、數字補滿 4 位），找不到再查 Supabase
+DASHBOARD_VERSION = "2.75"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -1398,6 +1399,13 @@ def build_question_lookup(qids: tuple) -> dict:
 if 'dash_logged_in' not in st.session_state:
     st.session_state['dash_logged_in'] = False
 
+_PRACTICE_URL = "https://english-quiz-qwpqeydstnnysd5dny8imx.streamlit.app/"   # V2.75
+
+def _std_id(v) -> str:
+    """V2.75：和練習網站的 standardize 一樣：去掉 .0、前後空白，純數字補滿 4 位"""
+    s = str(v if v is not None else "").split(".")[0].strip()
+    return s.zfill(4) if s.isdigit() else s
+
 def _login_check(account: str, password: str):
     """
     回傳 (role, name, group_id) 或 None
@@ -1407,14 +1415,28 @@ def _login_check(account: str, password: str):
     admin_pwd = st.secrets.get("ADMIN_PASSWORD", "admin123")
     if password == admin_pwd:
         return ("admin", "管理員", "ADMIN")
-    # 再查 Supabase students 表
+    _a, _p = _std_id(account), _std_id(password)
+    if not _a or not _p:
+        return None
+    # V2.75：先查 Google Sheets students 工作表（和練習網站同一份、同樣的比對方式）
+    try:
+        df = load_students()
+        if not df.empty and {"帳號", "密碼", "姓名"} <= set(df.columns):
+            _m = df[df["帳號"].apply(_std_id) == _a]
+            if not _m.empty and _std_id(_m.iloc[0]["密碼"]) == _p:
+                grp = str(_m.iloc[0].get("分組", "") or "").strip()
+                role = "teacher" if grp.upper() in ["ADMIN", "TEACHER"] else "student"
+                return (role, str(_m.iloc[0]["姓名"]).strip(), grp)
+    except Exception:
+        pass
+    # 再查 Supabase students 表（帳號、密碼同樣標準化後比對）
     try:
         sb  = get_supabase()
-        res = sb.table("students").select("name,account,password,group_id").eq("account", account).execute()
-        if res.data:
-            row = res.data[0]
-            if str(row.get("password","")) == str(password):
-                grp = str(row.get("group_id",""))
+        _cands = list({str(account).strip(), _a, _a.lstrip("0")} - {""})
+        res = sb.table("students").select("name,account,password,group_id").in_("account", _cands).execute()
+        for row in (res.data or []):
+            if _std_id(row.get("account")) == _a and _std_id(row.get("password")) == _p:
+                grp = str(row.get("group_id","") or "")
                 role = "teacher" if grp in ["ADMIN","TEACHER"] else "student"
                 return (role, str(row.get("name","")), grp)
     except:
@@ -2139,10 +2161,13 @@ except Exception:
     pass
 
 if not st.session_state.get('dash_logged_in'):
-    st.title("📚 英文全能練習系統")
+    st.title("📊 學習報告")  # V2.75：學生常和練習網站搞混
+    st.caption("這裡是「英文全能練習系統」的學習報告（看作答紀錄）。要做題目練習，請到練習網站。")
     col1, col2, col3 = st.columns([1,1,1])
     with col2:
-        st.markdown("### 🔐 請登入")
+        st.link_button("✏️ 前往練習網站（做題目）", _PRACTICE_URL, use_container_width=True)
+        st.markdown("### 🔐 學習報告登入")
+        st.caption("帳號、密碼和練習網站一樣")
         with st.form("login_form"):
             # V2.66：關閉瀏覽器自動完成，不顯示之前登入過的帳號密碼
             account = st.text_input("帳號", key="dash_account", autocomplete="off")
@@ -2185,7 +2210,7 @@ if _role == "student" and not st.session_state.get("_visit_logged"):
             pass
 
 _hc1, _hc2 = st.columns([5, 1])
-_hc1.title("📚 英文全能練習系統")
+_hc1.title("📊 學習報告")  # V2.75
 _hc1.caption(f"V{DASHBOARD_VERSION}　{'👤 ' + _name if _name else ''}" + ("　👩‍🏫 老師檢視" if st.session_state.get("dash_view_stu") and st.session_state.get("dash_view_teacher") else ""))
 if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新，只更新這一行）
     @st.fragment(run_every=30)
@@ -2197,6 +2222,8 @@ if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新
                    f"｜👤 學生/家長 {len(_og['s'])}：{_fmt(_og['s'])}" + (f"｜未登入 {_oa} 頁" if _oa else ""))
     with _hc1:
         _mem_badge()
+if _role == "student":  # V2.75
+    _hc2.link_button("✏️ 練習網站", _PRACTICE_URL, use_container_width=True)
 if _hc2.button("登出", key="logout_btn"):
     st.query_params.clear()
     for k in ['dash_logged_in','dash_role','dash_name','dash_group','dash_view_stu','dash_view_teacher',
