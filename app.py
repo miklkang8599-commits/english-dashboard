@@ -1,6 +1,6 @@
 # ╔══════════════════════════════════════════════════════════╗
 # ║  英文全能練習系統 — 全班學習報告 (獨立版)                ║
-# ║  dashboard.py  V2.73                                     ║
+# ║  dashboard.py  V2.74                                     ║
 # ╚══════════════════════════════════════════════════════════╝
 
 import streamlit as st
@@ -35,7 +35,8 @@ _keepalive()
 # V2.71：家長/學生查看紀錄改成「左邊全部學生、上面日期」的總覽表，每格列出當天打開的時間
 # V2.72：查看紀錄表每個日期下面加當天統計（家長幾位／幾次、學生幾位／幾次）
 # V2.73：作答明細有朗讀分數時多一欄「分數」（日文跟讀 AI 評分、英文朗讀），學生答案欄改名「學生答案／AI 聽到」
-DASHBOARD_VERSION = "2.73"
+# V2.74：練習網站「📊 我的學習報告」按鈕開的連結（by=stu）記成學生自己開的；連結過期提示改成回練習網站再點一次或用帳號密碼登入
+DASHBOARD_VERSION = "2.74"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2110,11 +2111,13 @@ try:
             st.session_state.update({"dash_logged_in": True, "dash_role": "student", "dash_name": _vs,
                                      "dash_group": _grp_v, "dash_view_stu": _vs,
                                      # V2.56：只有老師名單開的連結才標「老師檢視」（家長／學生自己的連結不標）
-                                     "dash_view_teacher": _hmac.compare_digest(_view_sig(_vs, int(_ve)), str(_vg))})
+                                     "dash_view_teacher": _hmac.compare_digest(_view_sig(_vs, int(_ve)), str(_vg)),
+                                     "dash_link_by": str(_qp.get("by") or "")})  # V2.74
         else:
             # V2.28：分開顯示原因，方便排查
             if int(_ve) < int(_time_mod.time()):
-                st.warning("⚠️ 學生報告連結已過期，請向老師索取新的連結。")
+                st.warning("⚠️ 學習報告連結已過期。學生請回到練習網站，登入後點「📊 我的學習報告」再開一次（或在下面用帳號密碼登入）；"
+                           "家長請用最近一次上課後 LINE 訊息裡的新連結。")
             elif not _secret_any("PARENT_LINK_KEY"):
                 st.warning("⚠️ 學生報告連結無效（dashboard 的 Secrets 讀不到 PARENT_LINK_KEY）。")
             else:
@@ -2176,7 +2179,8 @@ if _role == "student" and not st.session_state.get("_visit_logged"):
     if not st.session_state.get("dash_view_teacher"):
         try:
             get_supabase().table("report_visits").insert(
-                {"name": str(_name).strip(), "kind": "家長連結" if st.session_state.get("dash_view_stu") else "學生登入"}).execute()
+                {"name": str(_name).strip(), "kind": "家長連結" if (st.session_state.get("dash_view_stu")
+                                                      and st.session_state.get("dash_link_by") != "stu") else "學生登入"}).execute()
         except Exception:
             pass
 
@@ -2196,7 +2200,7 @@ if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新
 if _hc2.button("登出", key="logout_btn"):
     st.query_params.clear()
     for k in ['dash_logged_in','dash_role','dash_name','dash_group','dash_view_stu','dash_view_teacher',
-              'rpt_stu_data','rpt_assign_json','rpt_all_range','rpt_collapse_ver','_visit_logged']:
+              'rpt_stu_data','rpt_assign_json','rpt_all_range','rpt_collapse_ver','_visit_logged','dash_link_by']:
         st.session_state.pop(k, None)
     st.rerun()
 
