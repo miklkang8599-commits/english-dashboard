@@ -39,7 +39,8 @@ _keepalive()
 # V2.75：首頁標題改成「📊 學習報告」並加「前往練習網站」（學生常和練習網站搞混）；學生登入改成和練習網站一樣比對 Google Sheets students 工作表（帳號、密碼去掉 .0、數字補滿 4 位），找不到再查 Supabase
 # V2.76：管理員畫面記憶體下面加「🧹 清理記憶體」：清空共用快取、把記憶體還給系統，不用 Reboot、不會讓人斷線
 # V2.77：「🧹 清理記憶體」小康老師、ADMIN 分組的老師帳號也看得到（老師帳號登入後身分都是 teacher，原本只有總管理帳號看得到）
-DASHBOARD_VERSION = "2.77"
+# V2.78：記憶體——舊執行／已關分頁抓著的表格每分鐘清掉，pyarrow 留著沒用的記憶體也還給系統；「🧹 清理記憶體」一起做
+DASHBOARD_VERSION = "2.78"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -111,6 +112,96 @@ def _online_groups():
         pass
     return _g, _anon
 
+# V2.78：每次整頁執行的變數登記到所屬分頁；分頁有更新的執行或已經關掉，就把舊那份裡的表格拿掉
+#        （和練習網站 V2.9.618 同一種做法）。登記簿放在 streamlit 模組上，清快取時不會一起不見
+def _ns_registry():
+    import threading
+    if not hasattr(st, "_dash_ns_reg"):
+        st._dash_ns_reg = {"lock": threading.Lock(), "by_sid": {}, "scrubbed": 0}
+    return st._dash_ns_reg
+
+def _ns_track():
+    try:
+        try:
+            from streamlit.runtime.scriptrunner import get_script_run_ctx as _grc
+        except Exception:
+            from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx as _grc
+        _sid = getattr(_grc(), "session_id", None)
+        if not _sid:
+            return
+        _g, _r = globals(), _ns_registry()
+        with _r["lock"]:
+            _l = _r["by_sid"].setdefault(_sid, [])
+            if not any(x is _g for x in _l):
+                _l.append(_g)
+    except Exception:
+        pass
+
+def _ns_has_df(v):
+    try:
+        if isinstance(v, (pd.DataFrame, pd.Series)):
+            return True
+        if isinstance(v, (tuple, list)):
+            return any(isinstance(x, (pd.DataFrame, pd.Series)) for x in v[:30])
+        if isinstance(v, dict):
+            return any(isinstance(x, (pd.DataFrame, pd.Series)) for x in list(v.values())[:60])
+    except Exception:
+        pass
+    return False
+
+def _ns_sweep():
+    """拿掉舊執行、已關掉分頁裡的表格；每個開著的分頁最新那一份不動。回傳清了幾份"""
+    try:
+        from streamlit.runtime import get_instance as _gi
+        _mgr = _gi()._session_mgr
+        _ls = getattr(_mgr, "list_sessions", None) or _mgr.list_active_sessions
+        _alive = {s.session.id for s in list(_ls())}
+        _r, _old = _ns_registry(), []
+        with _r["lock"]:
+            for _sid, _l in list(_r["by_sid"].items()):
+                if _sid in _alive:
+                    _old += _l[:-1]
+                    _r["by_sid"][_sid] = _l[-1:]
+                else:
+                    _old += _l
+                    del _r["by_sid"][_sid]
+            _keep = {id(x) for _l in _r["by_sid"].values() for x in _l}
+        _n = 0
+        for _ns in _old:
+            if id(_ns) in _keep:
+                continue
+            for _k in [k for k, v in list(_ns.items()) if not str(k).startswith("__") and _ns_has_df(v)]:
+                _ns.pop(_k, None)
+            _n += 1
+        _r["scrubbed"] += _n
+        return _n
+    except Exception:
+        return 0
+
+def _arrow_mb():
+    """表格文字目前實際用掉的記憶體（pandas 3 的文字欄位放在 pyarrow）"""
+    try:
+        import pyarrow as _pa
+        return round(_pa.total_allocated_bytes() / 1048576)
+    except Exception:
+        return None
+
+def _mem_trim():
+    """V2.78：把已釋放的記憶體還給系統（pyarrow 自己留著的一份也要還，原本只還了 glibc 的）"""
+    import gc as _gc, ctypes as _ct
+    _gc.collect()
+    try:
+        import pyarrow as _pa
+        _pa.default_memory_pool().release_unused()
+    except Exception:
+        pass
+    try:
+        _ct.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+_ns_track()
+
 @st.cache_resource
 def _mem_state():
     return {"last": 0.0}
@@ -122,13 +213,9 @@ def _mem_log():
         if _tm.time() - _s["last"] >= 300:
             _s["last"] = _tm.time()
             _before = _mem_mb()
-            try:  # 把已釋放的記憶體還給系統（Linux glibc）
-                import gc as _gc, ctypes as _ct
-                _gc.collect()
-                _ct.CDLL("libc.so.6").malloc_trim(0)
-            except Exception:
-                pass
-            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
+            _mem_trim()  # V2.78
+            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB 表格{_arrow_mb()}MB sessions={_mem_sessions()} "
+                  f"舊執行已清{_ns_registry()['scrubbed']}份", flush=True)
     except Exception:
         pass
 
@@ -141,7 +228,7 @@ def _mem_run_end(who):
 def _mem_detail_watch():
     """V2.68：記憶體 600MB 以上時，每 5 分鐘在伺服器紀錄寫一行明細（存活表格、真正不同份數、舊執行份數）"""
     import threading, time as _tm
-    if any(t.name == "mem-detail2" and t.is_alive() for t in threading.enumerate()):
+    if any(t.name == "mem-detail3" and t.is_alive() for t in threading.enumerate()):
         return True  # V2.69：已經有一條在跑（快取清空後不要再多開一條）
     _clear_res, _clear_data = st.cache_resource.clear, st.cache_data.clear
     def _loop():
@@ -149,6 +236,8 @@ def _mem_detail_watch():
         while True:
             _tm.sleep(60)
             _tick += 1
+            if _ns_sweep() and (_mem_mb() or 0) >= 450:  # V2.78
+                _mem_trim()
             try:  # V2.69：沒人在線滿 10 分鐘 → 清空全部快取、記憶體還給系統（每段沒人的時間只做一次）
                 if _mem_sessions() == 0:  # 讀不到人數(None)就當作有人
                     _idle += 1
@@ -159,12 +248,7 @@ def _mem_detail_watch():
                     _b = _mem_mb()
                     _clear_res()
                     _clear_data()
-                    import gc as _gc, ctypes as _ct
-                    _gc.collect()
-                    try:
-                        _ct.CDLL("libc.so.6").malloc_trim(0)
-                    except Exception:
-                        pass
+                    _mem_trim()
                     print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} 沒人在線，清空快取 {_b}→{_mem_mb()}MB", flush=True)
             except Exception:
                 pass
@@ -197,12 +281,12 @@ def _mem_detail_watch():
                       + ",".join(f"{_shape[k]}共用{v}" for k, v in _roots.most_common(8)) + ")", flush=True)
             except Exception:
                 pass
-    threading.Thread(target=_loop, daemon=True, name="mem-detail2").start()
+    threading.Thread(target=_loop, daemon=True, name="mem-detail3").start()
     return True
 
 def _mem_clean_now():
     """V2.76：管理員手動清理（按鈕的 on_click）；登入狀態和開著的畫面不受影響，下一次讀資料會重新讀"""
-    import time as _tm, gc as _gc, ctypes as _ct
+    import time as _tm
     if _tm.time() - st.session_state.get("_mem_clean_at", 0) < 60:  # 一分鐘內只做一次，免得一直重讀試算表
         st.session_state["_mem_clean_msg"] = "剛剛才清過，請過一分鐘再按。"
         return
@@ -210,13 +294,10 @@ def _mem_clean_now():
     _b = _mem_mb()
     st.cache_data.clear()
     st.cache_resource.clear()
-    _gc.collect()
-    try:
-        _ct.CDLL("libc.so.6").malloc_trim(0)
-    except Exception:
-        pass
+    _n = _ns_sweep()
+    _mem_trim()
     _a = _mem_mb()
-    st.session_state["_mem_clean_msg"] = f"{get_now().strftime('%H:%M:%S')} 已清理：{_b} → {_a} MB"
+    st.session_state["_mem_clean_msg"] = f"{get_now().strftime('%H:%M:%S')} 已清理：{_b} → {_a} MB（舊畫面 {_n} 份，表格還用 {_arrow_mb()} MB）"
     print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} 手動清理 {_b}→{_a}MB sessions={_mem_sessions()}", flush=True)
 
 _mem_log()
