@@ -38,7 +38,8 @@ _keepalive()
 # V2.74：練習網站「📊 我的學習報告」按鈕開的連結（by=stu）記成學生自己開的；連結過期提示改成回練習網站再點一次或用帳號密碼登入
 # V2.75：首頁標題改成「📊 學習報告」並加「前往練習網站」（學生常和練習網站搞混）；學生登入改成和練習網站一樣比對 Google Sheets students 工作表（帳號、密碼去掉 .0、數字補滿 4 位），找不到再查 Supabase
 # V2.76：管理員畫面記憶體下面加「🧹 清理記憶體」：清空共用快取、把記憶體還給系統，不用 Reboot、不會讓人斷線
-DASHBOARD_VERSION = "2.76"
+# V2.77：「🧹 清理記憶體」小康老師、ADMIN 分組的老師帳號也看得到（老師帳號登入後身分都是 teacher，原本只有總管理帳號看得到）
+DASHBOARD_VERSION = "2.77"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -2240,7 +2241,7 @@ if _role != "student":  # V2.65：記憶體即時顯示（每 30 秒自動更新
         _fmt = lambda d: "、".join(f"{n}×{c}" if c > 1 else n for n, c in sorted(d.items())) or "（無）"
         st.caption(f"👩‍🏫 老師 {len(_og['t'])}：{_fmt(_og['t'])}｜📋 老師開的報告 {sum(_og['tv'].values())} 頁：{_fmt(_og['tv'])}"
                    f"｜👤 學生/家長 {len(_og['s'])}：{_fmt(_og['s'])}" + (f"｜未登入 {_oa} 頁" if _oa else ""))
-        if _role == "admin":  # V2.76
+        if _role == "admin" or (_role == "teacher" and (str(_group).strip().upper() == "ADMIN" or "小康" in str(_name))):  # V2.77
             st.button("🧹 清理記憶體", key="mem_clean_btn", on_click=_mem_clean_now,
                       help="清掉全站共用的暫存資料，不會讓大家斷線；清完後第一個打開報告的人會慢幾秒。")
             if st.session_state.get("_mem_clean_msg"):
