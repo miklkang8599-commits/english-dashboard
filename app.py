@@ -40,7 +40,8 @@ _keepalive()
 # V2.76：管理員畫面記憶體下面加「🧹 清理記憶體」：清空共用快取、把記憶體還給系統，不用 Reboot、不會讓人斷線
 # V2.77：「🧹 清理記憶體」小康老師、ADMIN 分組的老師帳號也看得到（老師帳號登入後身分都是 teacher，原本只有總管理帳號看得到）
 # V2.78：記憶體——舊執行／已關分頁抓著的表格每分鐘清掉，pyarrow 留著沒用的記憶體也還給系統；「🧹 清理記憶體」一起做
-DASHBOARD_VERSION = "2.78"
+# V2.79：每天凌晨 3:00 自動重新啟動（釋放記憶體）；登入頁註明凌晨 3:00 系統維修
+DASHBOARD_VERSION = "2.79"
 
 LOGS_COLS = {
     "created_at": "時間", "name": "姓名", "group_id": "分組",
@@ -201,6 +202,44 @@ def _mem_trim():
         pass
 
 _ns_track()
+
+# V2.79：每天凌晨 3:00（台灣時間）自動重新啟動一次（不管有沒有人在線），把程式累積留著的記憶體全部還給系統，效果和 Reboot 一樣。
+#        做法：背景執行緒看時間，到了就用同一個指令把自己整個換成新的程式（os.execv，同一個容器、同一個網址）；
+#        /tmp 放當天記號，避免同一天重複做；紀錄裡會有一行 [RESTART]
+def _auto_restart_start():
+    import threading
+    if any(t.name == "auto-restart" and t.is_alive() for t in threading.enumerate()):
+        return
+    def _loop():
+        import time as _tm, os as _os, sys as _sys
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo as _ZI
+        while True:
+            _tm.sleep(20)
+            try:
+                _n = _dt.now(_ZI("Asia/Taipei"))
+                if _n.hour != 3 or _n.minute >= 15:
+                    continue
+                _mk = f"/tmp/_auto_restart_{_n.strftime('%Y%m%d')}"
+                if _os.path.exists(_mk):
+                    continue
+                with open(_mk, "w") as _f:
+                    _f.write(_n.isoformat())
+                with open("/proc/self/cmdline", "rb") as _f:
+                    _args = [a.decode() for a in _f.read().split(b"\0") if a]
+                print(f"[RESTART] {_n.strftime('%m-%d %H:%M:%S')} 凌晨定時重新啟動 rss={_mem_mb()}MB "
+                      f"sessions={_mem_sessions()} cmd={' '.join(_args[:4])}", flush=True)
+                _sys.stdout.flush()
+                _sys.stderr.flush()
+                _os.execv(_sys.executable, [_sys.executable] + _args[1:])
+            except Exception as _e:
+                try:
+                    print(f"[RESTART] 失敗：{_e!r}", flush=True)
+                except Exception:
+                    pass
+    threading.Thread(target=_loop, daemon=True, name="auto-restart").start()
+
+_auto_restart_start()
 
 @st.cache_resource
 def _mem_state():
@@ -2265,6 +2304,7 @@ except Exception:
 if not st.session_state.get('dash_logged_in'):
     st.title("📊 學習報告")  # V2.75：學生常和練習網站搞混
     st.caption("這裡是「英文全能練習系統」的學習報告（看作答紀錄）。要做題目練習，請到練習網站。")
+    st.caption("🔧 每天凌晨 3:00 系統維修（自動重新啟動約 1 分鐘），這段時間請不要作答或查看。")  # V2.79
     col1, col2, col3 = st.columns([1,1,1])
     with col2:
         st.link_button("✏️ 前往練習網站（做題目）", _PRACTICE_URL, use_container_width=True)
